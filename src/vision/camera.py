@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from typing import Optional
@@ -14,6 +15,34 @@ from src.config import AppConfig
 from src.control.click_detector import ClickDetector, EyeState
 from src.control.cursor import CursorController
 from src.vision.tracker import GazeTracker
+
+
+def list_camera_devices(max_indices: int = 4) -> list[tuple[int, str]]:
+    """Return available (index, human_name) pairs for camera selection."""
+    if sys.platform == "darwin":
+        try:
+            import AVFoundation  # type: ignore
+
+            types = [AVFoundation.AVCaptureDeviceTypeBuiltInWideAngleCamera]
+            if hasattr(AVFoundation, "AVCaptureDeviceTypeContinuityCamera"):
+                types.append(AVFoundation.AVCaptureDeviceTypeContinuityCamera)
+            if hasattr(AVFoundation, "AVCaptureDeviceTypeExternal"):
+                types.append(AVFoundation.AVCaptureDeviceTypeExternal)
+            session = (
+                AVFoundation.AVCaptureDeviceDiscoverySession
+                .discoverySessionWithDeviceTypes_mediaType_position_(
+                    types,
+                    AVFoundation.AVMediaTypeVideo,
+                    AVFoundation.AVCaptureDevicePositionUnspecified,
+                )
+            )
+            devices = list(session.devices())
+            if devices:
+                return [(i, str(d.localizedName())) for i, d in enumerate(devices)]
+        except Exception:
+            pass
+
+    return [(i, f"Camera {i}" + (" (Default)" if i == 0 else "")) for i in range(max_indices)]
 
 
 class TrackingWorker(QThread):
@@ -72,7 +101,10 @@ class TrackingWorker(QThread):
         self.wait(3000)
 
     def _open_camera(self, index: int) -> Optional[cv2.VideoCapture]:
-        cap = cv2.VideoCapture(index)
+        if sys.platform == "darwin":
+            cap = cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION)
+        else:
+            cap = cv2.VideoCapture(index)
         if not cap.isOpened():
             cap.release()
             return None
@@ -94,11 +126,13 @@ class TrackingWorker(QThread):
         cap = self._open_camera(cam_idx)
         if cap is None:
             self.error_occurred.emit(
-                f"Could not open camera index {cam_idx}. Check Camera permissions or try another camera index in Settings."
+                f"Could not open camera index {cam_idx}. "
+                "Check Camera permissions or try another camera index in Settings."
             )
             tracker.close()
             return
 
+        failed_reads = 0
         try:
             while self._running:
                 with self._lock:
@@ -110,6 +144,7 @@ class TrackingWorker(QThread):
 
                 if restart_cam:
                     cap.release()
+                    failed_reads = 0
                     cap = self._open_camera(cfg.camera_index)
                     if cap is None:
                         self.error_occurred.emit(
@@ -119,8 +154,17 @@ class TrackingWorker(QThread):
 
                 ok, bgr_frame = cap.read()
                 if not ok or bgr_frame is None:
-                    time.sleep(0.02)
+                    failed_reads += 1
+                    if failed_reads >= 90:  # ~2-3 seconds with no frames
+                        self.error_occurred.emit(
+                            f"Camera index {cfg.camera_index} is not streaming frames. "
+                            "Check Camera permissions or switch Camera Index in Settings "
+                            "(e.g. if iPhone Continuity Camera is on index 0)."
+                        )
+                        break
+                    time.sleep(0.03)
                     continue
+                failed_reads = 0
 
                 if cfg.mirror_camera:
                     bgr_frame = cv2.flip(bgr_frame, 1)
