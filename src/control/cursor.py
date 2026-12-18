@@ -1,7 +1,8 @@
-"""Cursor mapping, smoothing, deadzone, and PyAutoGUI OS cursor execution."""
+"""Cursor mapping, smoothing, deadzone, trackpad coexistence, and PyAutoGUI execution."""
 
 from __future__ import annotations
 
+import time
 from typing import Optional
 
 import pyautogui
@@ -14,7 +15,10 @@ pyautogui.PAUSE = 0
 
 
 class CursorController:
-    """Maps normalized gaze coordinates (0..1, 0..1) to smooth OS cursor movement."""
+    """Maps normalized gaze deltas to OS cursor movement while yielding to trackpad/mouse."""
+
+    _TRACKPAD_OVERRIDE_PX = 4
+    _TRACKPAD_YIELD_SECONDS = 0.45
 
     def __init__(self) -> None:
         self._smooth_x: Optional[float] = None
@@ -22,17 +26,39 @@ class CursorController:
         self._neutral_x: float = 0.5
         self._neutral_y: float = 0.5
 
+        self._prev_norm_x: Optional[float] = None
+        self._prev_norm_y: Optional[float] = None
+        self._rem_x: float = 0.0
+        self._rem_y: float = 0.0
+        self._last_cursor_pos: Optional[tuple[int, int]] = None
+        self._trackpad_yield_until: float = 0.0
+
     def reset(self) -> None:
-        """Reset smoothing state."""
+        """Reset smoothing and relative tracking state."""
         self._smooth_x = None
         self._smooth_y = None
+        self._prev_norm_x = None
+        self._prev_norm_y = None
+        self._rem_x = 0.0
+        self._rem_y = 0.0
+        self._last_cursor_pos = None
+        self._trackpad_yield_until = 0.0
 
     def recenter(self, gaze_x: float, gaze_y: float) -> None:
-        """Set current gaze position as the neutral center (0.5, 0.5)."""
+        """Set current gaze as neutral center and place cursor at screen center."""
         self._neutral_x = gaze_x
         self._neutral_y = gaze_y
         self._smooth_x = 0.5
         self._smooth_y = 0.5
+        self._prev_norm_x = 0.5
+        self._prev_norm_y = 0.5
+        self._rem_x = 0.0
+        self._rem_y = 0.0
+
+        screen_w, screen_h = pyautogui.size()
+        cx, cy = screen_w // 2, screen_h // 2
+        pyautogui.moveTo(cx, cy)
+        self._last_cursor_pos = (cx, cy)
 
     def map_gaze_to_normalized_screen(
         self,
@@ -64,15 +90,56 @@ class CursorController:
         return self._smooth_x, self._smooth_y
 
     def move_cursor(self, gaze_x: float, gaze_y: float, config: AppConfig) -> tuple[int, int]:
-        """Move the real OS mouse cursor using dynamic pyautogui.size()."""
+        """Move cursor using relative gaze deltas so trackpad/mouse always stays usable."""
         norm_x, norm_y = self.map_gaze_to_normalized_screen(gaze_x, gaze_y, config)
         screen_w, screen_h = pyautogui.size()
-        px = int(round(norm_x * (screen_w - 1)))
-        py = int(round(norm_y * (screen_h - 1)))
-        # Clamp away from exact (0,0) to avoid accidental failsafe trigger during normal use
-        px = max(2, min(screen_w - 3, px))
-        py = max(2, min(screen_h - 3, py))
+        cur_x, cur_y = pyautogui.position()
+        now = time.monotonic()
+
+        # First frame: anchor without snapping the cursor away from where user left it
+        if self._prev_norm_x is None or self._prev_norm_y is None:
+            self._prev_norm_x = norm_x
+            self._prev_norm_y = norm_y
+            self._last_cursor_pos = (cur_x, cur_y)
+            return cur_x, cur_y
+
+        # Detect external trackpad/mouse movement and yield smoothly
+        if self._last_cursor_pos is not None:
+            ext_dx = abs(cur_x - self._last_cursor_pos[0])
+            ext_dy = abs(cur_y - self._last_cursor_pos[1])
+            if ext_dx > self._TRACKPAD_OVERRIDE_PX or ext_dy > self._TRACKPAD_OVERRIDE_PX:
+                self._trackpad_yield_until = now + self._TRACKPAD_YIELD_SECONDS
+                self._prev_norm_x = norm_x
+                self._prev_norm_y = norm_y
+                self._rem_x = 0.0
+                self._rem_y = 0.0
+                self._last_cursor_pos = (cur_x, cur_y)
+                return cur_x, cur_y
+
+        if now < self._trackpad_yield_until:
+            self._prev_norm_x = norm_x
+            self._prev_norm_y = norm_y
+            self._last_cursor_pos = (cur_x, cur_y)
+            return cur_x, cur_y
+
+        delta_x = (norm_x - self._prev_norm_x) * (screen_w - 1) + self._rem_x
+        delta_y = (norm_y - self._prev_norm_y) * (screen_h - 1) + self._rem_y
+        self._prev_norm_x = norm_x
+        self._prev_norm_y = norm_y
+
+        step_x = int(delta_x)
+        step_y = int(delta_y)
+        self._rem_x = delta_x - step_x
+        self._rem_y = delta_y - step_y
+
+        if step_x == 0 and step_y == 0:
+            self._last_cursor_pos = (cur_x, cur_y)
+            return cur_x, cur_y
+
+        px = max(2, min(screen_w - 3, cur_x + step_x))
+        py = max(2, min(screen_h - 3, cur_y + step_y))
         pyautogui.moveTo(px, py)
+        self._last_cursor_pos = (px, py)
         return px, py
 
     def perform_click(self, button: str) -> None:
