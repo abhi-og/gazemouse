@@ -84,10 +84,10 @@ class SettingsDialog(QDialog):
         tune_title.setObjectName("SectionTitle")
         tune_lay.addWidget(tune_title)
 
-        # Sensitivity (1.0 .. 3.5 -> int 10 .. 35)
+        # Sensitivity (1.0 .. 5.0 -> int 10 .. 50)
         self._lbl_sens = QLabel()
         self._sld_sens = QSlider(Qt.Orientation.Horizontal)
-        self._sld_sens.setRange(10, 35)
+        self._sld_sens.setRange(10, 50)
         self._sld_sens.valueChanged.connect(self._update_slider_labels)
         tune_lay.addLayout(self._labeled_slider("Cursor Sensitivity", self._lbl_sens, self._sld_sens))
 
@@ -145,6 +145,9 @@ class SettingsDialog(QDialog):
 
         self._chk_mirror = QCheckBox("Mirror webcam horizontally (recommended)")
         sys_lay.addWidget(self._chk_mirror)
+
+        self._chk_notch_hud = QCheckBox("Show MacBook Notch HUD (direction arrow & clicks)")
+        sys_lay.addWidget(self._chk_notch_hud)
 
         hk_row = QHBoxLayout()
         hk_lbl = QLabel("Global Pause / Resume Hotkey")
@@ -215,6 +218,7 @@ class SettingsDialog(QDialog):
         cam_pos = self._cmb_camera.findData(self._draft.camera_index)
         self._cmb_camera.setCurrentIndex(max(0, cam_pos))
         self._chk_mirror.setChecked(self._draft.mirror_camera)
+        self._chk_notch_hud.setChecked(self._draft.show_notch_hud)
 
         hk_pos = self._cmb_hotkey.findData(self._draft.pause_hotkey)
         self._cmb_hotkey.setCurrentIndex(max(0, hk_pos))
@@ -237,6 +241,7 @@ class SettingsDialog(QDialog):
         self._draft.click_cooldown_ms = self._sld_cool.value()
         self._draft.camera_index = int(self._cmb_camera.currentData())
         self._draft.mirror_camera = self._chk_mirror.isChecked()
+        self._draft.show_notch_hud = self._chk_notch_hud.isChecked()
         self._draft.pause_hotkey = str(self._cmb_hotkey.currentData())
         self._draft.normalized()
         self.config_saved.emit(self._draft)

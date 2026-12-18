@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 from src.config import AppConfig, load_config, save_config
 from src.platform import get_platform_adapter
 from src.ui.guide_dialog import GuideDialog
+from src.ui.notch_hud import NotchHUD
 from src.ui.settings_dialog import SettingsDialog
 from src.ui.theme import get_palette
 from src.vision.camera import TrackingWorker
@@ -47,7 +48,11 @@ class MainWindow(QMainWindow):
         self._worker = TrackingWorker(self._config)
         self._worker.status_updated.connect(self._on_status_updated)
         self._worker.frame_processed.connect(self._on_frame_processed)
+        self._worker.direction_updated.connect(self._on_direction_updated)
+        self._worker.click_triggered.connect(self._on_click_triggered)
         self._worker.error_occurred.connect(self._on_worker_error)
+
+        self._notch_hud = NotchHUD()
 
         self._hotkey_signal.connect(self._toggle_tracking)
         self._camera_perm_signal.connect(self._on_camera_permission_result)
@@ -55,10 +60,15 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._sync_ui_state()
         self._register_hotkey()
+        if self._config.show_notch_hud:
+            self._notch_hud.show()
 
         self._worker.set_emit_preview(self._config.show_preview_on_startup)
-        self._platform.request_camera_permission(
-            lambda granted: self._camera_perm_signal.emit(granted)
+        QTimer.singleShot(
+            50,
+            lambda: self._platform.request_camera_permission(
+                lambda granted: self._camera_perm_signal.emit(granted)
+            ),
         )
 
         if self._config.show_guide_on_startup:
@@ -192,6 +202,7 @@ class MainWindow(QMainWindow):
         mode_text = "Blink Timing" if self._config.click_mode == "blink_timing" else "Wink Mode"
         self._lbl_mode.setText(mode_text)
         self._lbl_hotkey.setText(f"Hotkey: {self._config.pause_hotkey}")
+        self._notch_hud.set_state(active, self._face_detected, self._config.click_mode)
 
     def _on_camera_permission_result(self, granted: bool) -> None:
         if granted and not self._worker.isRunning():
@@ -244,6 +255,14 @@ class MainWindow(QMainWindow):
             self._face_detected = face_detected
             self._sync_ui_state()
 
+    def _on_direction_updated(self, dx: float, dy: float) -> None:
+        if self._config.show_notch_hud:
+            self._notch_hud.update_direction(dx, dy)
+
+    def _on_click_triggered(self, button: str) -> None:
+        if self._config.show_notch_hud:
+            self._notch_hud.show_click(button)
+
     def _on_frame_processed(self, rgb_frame: np.ndarray) -> None:
         if not self._preview_container.isVisible():
             return
@@ -278,6 +297,10 @@ class MainWindow(QMainWindow):
                 self._worker.start()
         if hotkey_changed:
             self._register_hotkey()
+        if self._config.show_notch_hud:
+            self._notch_hud.show()
+        else:
+            self._notch_hud.hide()
         self._sync_ui_state()
 
     def _open_guide(self) -> None:
@@ -319,5 +342,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._platform.unregister_hotkey()
+        self._notch_hud.close()
         self._worker.stop()
         super().closeEvent(event)
