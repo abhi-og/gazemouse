@@ -28,9 +28,9 @@ class AppConfig:
     swap_winks: bool = False
 
     # Cursor movement
-    smoothing: float = 0.25  # 0.05 (very smooth) .. 0.85 (very responsive)
-    sensitivity: float = 1.8  # 1.0 .. 3.5 gain from center
-    deadzone: float = 0.006  # normalized movement threshold to suppress jitter
+    smoothing: float = 0.28  # 0.05 (very smooth) .. 0.85 (very responsive)
+    sensitivity: float = 2.2  # 1.0 .. 5.0 gain
+    deadzone: float = 0.003  # normalized movement threshold to suppress jitter
 
     # Blink & wink detection
     blink_threshold: float = 0.52  # 0.25 .. 0.85 blendshape score
@@ -49,12 +49,13 @@ class AppConfig:
     show_guide_on_startup: bool = True
     show_preview_on_startup: bool = False
     show_debug_overlay: bool = False
+    show_notch_hud: bool = True
 
     def normalized(self) -> AppConfig:
         """Clamp numeric fields to safe ranges."""
         self.click_mode = self.click_mode if self.click_mode in ("wink", "blink_timing") else "wink"
         self.smoothing = max(0.05, min(0.85, float(self.smoothing)))
-        self.sensitivity = max(1.0, min(3.5, float(self.sensitivity)))
+        self.sensitivity = max(1.0, min(5.0, float(self.sensitivity)))
         self.deadzone = max(0.0, min(0.05, float(self.deadzone)))
         self.blink_threshold = max(0.25, min(0.85, float(self.blink_threshold)))
         self.click_cooldown_ms = max(200, min(2000, int(self.click_cooldown_ms)))
