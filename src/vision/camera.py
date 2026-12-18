@@ -178,6 +178,15 @@ class TrackingWorker(QThread):
                     draw_debug=want_preview and cfg.show_debug_overlay,
                 )
 
+                # When frame is horizontally mirrored, MediaPipe swaps anatomical L/R;
+                # restore real-world left/right eye semantics so left eye -> left click.
+                if cfg.mirror_camera:
+                    left_blink = result.right_blink
+                    right_blink = result.left_blink
+                else:
+                    left_blink = result.left_blink
+                    right_blink = result.right_blink
+
                 if result.face_detected:
                     self._last_gaze = (result.gaze_x, result.gaze_y)
                     with self._lock:
@@ -186,8 +195,8 @@ class TrackingWorker(QThread):
                             self._recenter_requested = False
 
                     click_res = self._click_detector.update(
-                        result.left_blink,
-                        result.right_blink,
+                        left_blink,
+                        right_blink,
                         ts_ms,
                         cfg,
                     )
@@ -211,8 +220,8 @@ class TrackingWorker(QThread):
                     self.status_updated.emit(
                         True,
                         eye_state,
-                        result.left_blink,
-                        result.right_blink,
+                        left_blink,
+                        right_blink,
                     )
                 else:
                     self.status_updated.emit(False, "open", 0.0, 0.0)
