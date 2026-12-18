@@ -51,6 +51,7 @@ class TrackingWorker(QThread):
     frame_processed = pyqtSignal(object)  # np.ndarray (RGB) or None
     status_updated = pyqtSignal(bool, str, float, float)  # face_detected, eye_state, left_blink, right_blink
     click_triggered = pyqtSignal(str)  # "left" or "right"
+    direction_updated = pyqtSignal(float, float)  # step_x, step_y cursor delta
     error_occurred = pyqtSignal(str)
 
     def __init__(self, config: AppConfig) -> None:
@@ -66,6 +67,8 @@ class TrackingWorker(QThread):
         self._cursor = CursorController()
         self._click_detector = ClickDetector()
         self._last_gaze: tuple[float, float] = (0.5, 0.5)
+        self._blink_hold_until_ms: int = 0
+        self._was_blink_frozen: bool = False
 
     def update_config(self, config: AppConfig) -> None:
         with self._lock:
@@ -203,16 +206,38 @@ class TrackingWorker(QThread):
                     eye_state: EyeState = click_res.eye_state
 
                     if active:
-                        try:
-                            self._cursor.move_cursor(result.gaze_x, result.gaze_y, cfg)
-                            if click_res.action is not None:
+                        freeze_thresh = min(0.28, cfg.blink_threshold * 0.55)
+                        eye_closing = max(left_blink, right_blink) >= freeze_thresh
+                        if eye_closing:
+                            self._blink_hold_until_ms = ts_ms + 160
+                            self._was_blink_frozen = True
+                            self.direction_updated.emit(0.0, 0.0)
+                        elif ts_ms < self._blink_hold_until_ms:
+                            self._was_blink_frozen = True
+                            self.direction_updated.emit(0.0, 0.0)
+                        else:
+                            if self._was_blink_frozen:
+                                self._cursor.sync_anchor(result.gaze_x, result.gaze_y, cfg)
+                                self._was_blink_frozen = False
+                            try:
+                                self._cursor.move_cursor(result.gaze_x, result.gaze_y, cfg)
+                                sx, sy = self._cursor.last_step
+                                self.direction_updated.emit(float(sx), float(sy))
+                            except Exception:
+                                # e.g. PyAutoGUI FailSafeException if user slams cursor to corner
+                                self.set_tracking_active(False)
+                                self.error_occurred.emit(
+                                    "Tracking paused by PyAutoGUI Failsafe (cursor moved to screen corner)."
+                                )
+
+                        if click_res.action is not None:
+                            try:
                                 self._cursor.perform_click(click_res.action)
-                        except Exception:
-                            # e.g. PyAutoGUI FailSafeException if user slams cursor to corner
-                            self.set_tracking_active(False)
-                            self.error_occurred.emit(
-                                "Tracking paused by PyAutoGUI Failsafe (cursor moved to screen corner)."
-                            )
+                            except Exception:
+                                pass
+                    else:
+                        self._was_blink_frozen = False
+                        self.direction_updated.emit(0.0, 0.0)
 
                     if click_res.action is not None:
                         self.click_triggered.emit(click_res.action)

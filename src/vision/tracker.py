@@ -27,6 +27,13 @@ _LEFT_EYE_TOP = 386
 _LEFT_EYE_BOTTOM = 374
 _LEFT_IRIS_CENTER = 473
 
+# Eye-corner stability: vertical iris travel is narrower than horizontal, so apply separate gains
+_X_IRIS_GAIN = 2.5
+_Y_IRIS_GAIN = 4.2
+_X_HEAD_GAIN = 0.85
+_Y_HEAD_GAIN = 1.15
+_SINGLE_EYE_OPEN_CUTOFF = 0.25
+
 
 @dataclass
 class TrackingFrame:
@@ -94,7 +101,7 @@ class GazeTracker:
         left_blink = float(blendshapes.get("eyeBlinkLeft", 0.0))
         right_blink = float(blendshapes.get("eyeBlinkRight", 0.0))
 
-        gaze_x, gaze_y = self._compute_gaze(landmarks)
+        gaze_x, gaze_y = self._compute_gaze(landmarks, left_blink, right_blink)
 
         debug_img = None
         if draw_debug:
@@ -110,62 +117,65 @@ class GazeTracker:
         )
 
     @staticmethod
-    def _eye_iris_ratio(
+    def _eye_corner_offset(
         landmarks: list,
         iris_idx: int,
-        left_corner_idx: int,
-        right_corner_idx: int,
-        top_idx: int,
-        bottom_idx: int,
+        corner_a_idx: int,
+        corner_b_idx: int,
     ) -> tuple[float, float, float, float]:
+        """Compute iris offset normalized by rigid eye corners (immune to eyelid blink collapse)."""
         iris = landmarks[iris_idx]
-        c_left = landmarks[left_corner_idx]
-        c_right = landmarks[right_corner_idx]
-        c_top = landmarks[top_idx]
-        c_bot = landmarks[bottom_idx]
+        c_a = landmarks[corner_a_idx]
+        c_b = landmarks[corner_b_idx]
 
-        min_x = min(c_left.x, c_right.x)
-        max_x = max(c_left.x, c_right.x)
-        min_y = min(c_top.y, c_bot.y)
-        max_y = max(c_top.y, c_bot.y)
+        mid_x = (c_a.x + c_b.x) * 0.5
+        mid_y = (c_a.y + c_b.y) * 0.5
+        eye_width = max(1e-4, abs(c_b.x - c_a.x))
 
-        width = max(1e-5, max_x - min_x)
-        height = max(1e-5, max_y - min_y)
+        dx = (iris.x - mid_x) / eye_width
+        dy = (iris.y - mid_y) / eye_width
+        return dx, dy, mid_x, mid_y
 
-        rel_x = (iris.x - min_x) / width
-        rel_y = (iris.y - min_y) / height
-        return rel_x, rel_y, iris.x, iris.y
-
-    def _compute_gaze(self, landmarks: list) -> tuple[float, float]:
+    def _compute_gaze(
+        self,
+        landmarks: list,
+        left_blink: float,
+        right_blink: float,
+    ) -> tuple[float, float]:
         if len(landmarks) <= _LEFT_IRIS_CENTER:
             return 0.5, 0.5
 
-        r_rx, r_ry, r_fx, r_fy = self._eye_iris_ratio(
+        r_dx, r_dy, r_mx, r_my = self._eye_corner_offset(
             landmarks,
             _RIGHT_IRIS_CENTER,
             _RIGHT_EYE_OUTER,
             _RIGHT_EYE_INNER,
-            _RIGHT_EYE_TOP,
-            _RIGHT_EYE_BOTTOM,
         )
-        l_rx, l_ry, l_fx, l_fy = self._eye_iris_ratio(
+        l_dx, l_dy, l_mx, l_my = self._eye_corner_offset(
             landmarks,
             _LEFT_IRIS_CENTER,
             _LEFT_EYE_INNER,
             _LEFT_EYE_OUTER,
-            _LEFT_EYE_TOP,
-            _LEFT_EYE_BOTTOM,
         )
 
-        # Combine relative iris-in-socket (70%) with iris-in-frame (30%) for natural range
-        rel_x = (r_rx + l_rx) * 0.5
-        rel_y = (r_ry + l_ry) * 0.5
-        frame_x = (r_fx + l_fx) * 0.5
-        frame_y = (r_fy + l_fy) * 0.5
+        # Prefer the open eye if one eye is closing/winking so eyelid motion cannot skew gaze
+        r_open = right_blink < _SINGLE_EYE_OPEN_CUTOFF
+        l_open = left_blink < _SINGLE_EYE_OPEN_CUTOFF
 
-        gaze_x = 0.70 * rel_x + 0.30 * frame_x
-        gaze_y = 0.70 * rel_y + 0.30 * frame_y
-        return max(0.0, min(1.0, gaze_x)), max(0.0, min(1.0, gaze_y))
+        if r_open and not l_open:
+            dx, dy = r_dx, r_dy
+        elif l_open and not r_open:
+            dx, dy = l_dx, l_dy
+        else:
+            dx = (r_dx + l_dx) * 0.5
+            dy = (r_dy + l_dy) * 0.5
+
+        head_x = ((r_mx + l_mx) * 0.5) - 0.5
+        head_y = ((r_my + l_my) * 0.5) - 0.5
+
+        gaze_x = 0.5 + (_X_IRIS_GAIN * dx) + (_X_HEAD_GAIN * head_x)
+        gaze_y = 0.5 + (_Y_IRIS_GAIN * dy) + (_Y_HEAD_GAIN * head_y)
+        return gaze_x, gaze_y
 
     @staticmethod
     def _draw_debug_overlay(rgb_frame: np.ndarray, landmarks: list) -> np.ndarray:
