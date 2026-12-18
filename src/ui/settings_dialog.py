@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.config import AVAILABLE_HOTKEYS, AppConfig
+from src.vision.camera import list_camera_devices
 
 
 class SettingsDialog(QDialog):
@@ -128,9 +129,11 @@ class SettingsDialog(QDialog):
         cam_row = QHBoxLayout()
         cam_lbl = QLabel("Camera Index")
         self._cmb_camera = QComboBox()
-        for idx in range(4):
-            label = f"Camera {idx}" + (" (Default)" if idx == 0 else "")
-            self._cmb_camera.addItem(label, idx)
+        devices = list_camera_devices()
+        for idx, name in devices:
+            self._cmb_camera.addItem(f"{idx}: {name}", idx)
+        if self._draft.camera_index >= len(devices):
+            self._cmb_camera.addItem(f"{self._draft.camera_index}: Camera {self._draft.camera_index}", self._draft.camera_index)
         cam_row.addWidget(cam_lbl)
         cam_row.addStretch()
         cam_row.addWidget(self._cmb_camera)

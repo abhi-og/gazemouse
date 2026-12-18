@@ -220,6 +220,12 @@ class MainWindow(QMainWindow):
         save_config(self._config)
         self._preview_container.setVisible(checked)
         self._worker.set_emit_preview(checked)
+        if checked and not self._worker.isRunning():
+            perms = self._platform.check_permissions()
+            if perms.camera_granted is True:
+                self._worker.start()
+            else:
+                self._lbl_video.setText("Camera permission needed")
         self.adjustSize()
 
     def _on_debug_toggled(self, checked: bool) -> None:
@@ -243,7 +249,7 @@ class MainWindow(QMainWindow):
             return
         h, w, ch = rgb_frame.shape
         bytes_per_line = ch * w
-        qimg = QImage(rgb_frame.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
+        qimg = QImage(rgb_frame.data, w, h, bytes_per_line, QImage.Format.Format_RGB888).copy()
         pix = QPixmap.fromImage(qimg).scaled(
             self._lbl_video.size(),
             Qt.AspectRatioMode.KeepAspectRatio,
@@ -262,9 +268,14 @@ class MainWindow(QMainWindow):
 
     def _apply_new_config(self, new_cfg: AppConfig) -> None:
         hotkey_changed = new_cfg.pause_hotkey != self._config.pause_hotkey
+        camera_changed = new_cfg.camera_index != self._config.camera_index
         self._config = new_cfg
         save_config(self._config)
         self._worker.update_config(replace(self._config))
+        if camera_changed and not self._worker.isRunning():
+            perms = self._platform.check_permissions()
+            if perms.camera_granted is True:
+                self._worker.start()
         if hotkey_changed:
             self._register_hotkey()
         self._sync_ui_state()
