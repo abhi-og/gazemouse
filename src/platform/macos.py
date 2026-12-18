@@ -70,6 +70,27 @@ class MacOSPlatformAdapter(PlatformAdapter):
             stderr=subprocess.DEVNULL,
         )
 
+    def request_camera_permission(self, on_complete: Callable[[bool], None]) -> None:
+        """Trigger macOS Camera authorization dialog safely from the main thread."""
+        try:
+            import AVFoundation  # type: ignore
+
+            status = AVFoundation.AVCaptureDevice.authorizationStatusForMediaType_(
+                AVFoundation.AVMediaTypeVideo
+            )
+            if status == 3:
+                on_complete(True)
+                return
+            if status == 0:
+                AVFoundation.AVCaptureDevice.requestAccessForMediaType_completionHandler_(
+                    AVFoundation.AVMediaTypeVideo,
+                    lambda granted: on_complete(bool(granted)),
+                )
+                return
+            on_complete(False)
+        except Exception:
+            on_complete(True)
+
     def open_accessibility_settings(self) -> None:
         subprocess.Popen(
             ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
