@@ -32,6 +32,7 @@ class CursorController:
         self._rem_y: float = 0.0
         self._last_cursor_pos: Optional[tuple[int, int]] = None
         self._trackpad_yield_until: float = 0.0
+        self.last_step: tuple[int, int] = (0, 0)
 
     def reset(self) -> None:
         """Reset smoothing and relative tracking state."""
@@ -43,6 +44,23 @@ class CursorController:
         self._rem_y = 0.0
         self._last_cursor_pos = None
         self._trackpad_yield_until = 0.0
+        self.last_step = (0, 0)
+
+    def sync_anchor(self, gaze_x: float, gaze_y: float, config: AppConfig) -> None:
+        """Re-anchor gaze reference after a blink/wink without moving the OS cursor."""
+        target_x = 0.5 + (gaze_x - self._neutral_x) * config.sensitivity
+        target_y = 0.5 + (gaze_y - self._neutral_y) * config.sensitivity
+        self._smooth_x = target_x
+        self._smooth_y = target_y
+        self._prev_norm_x = target_x
+        self._prev_norm_y = target_y
+        self._rem_x = 0.0
+        self._rem_y = 0.0
+        self.last_step = (0, 0)
+        try:
+            self._last_cursor_pos = pyautogui.position()
+        except Exception:
+            pass
 
     def recenter(self, gaze_x: float, gaze_y: float) -> None:
         """Set current gaze as neutral center and place cursor at screen center."""
@@ -54,6 +72,7 @@ class CursorController:
         self._prev_norm_y = 0.5
         self._rem_x = 0.0
         self._rem_y = 0.0
+        self.last_step = (0, 0)
 
         screen_w, screen_h = pyautogui.size()
         cx, cy = screen_w // 2, screen_h // 2
@@ -70,8 +89,9 @@ class CursorController:
         dx = (gaze_x - self._neutral_x) * config.sensitivity
         dy = (gaze_y - self._neutral_y) * config.sensitivity
 
-        target_x = max(0.02, min(0.98, 0.5 + dx))
-        target_y = max(0.02, min(0.98, 0.5 + dy))
+        # Keep unbounded in relative-delta mode so full-screen reach never saturates
+        target_x = 0.5 + dx
+        target_y = 0.5 + dy
 
         if self._smooth_x is None or self._smooth_y is None:
             self._smooth_x = target_x
@@ -101,6 +121,7 @@ class CursorController:
             self._prev_norm_x = norm_x
             self._prev_norm_y = norm_y
             self._last_cursor_pos = (cur_x, cur_y)
+            self.last_step = (0, 0)
             return cur_x, cur_y
 
         # Detect external trackpad/mouse movement and yield smoothly
@@ -114,12 +135,14 @@ class CursorController:
                 self._rem_x = 0.0
                 self._rem_y = 0.0
                 self._last_cursor_pos = (cur_x, cur_y)
+                self.last_step = (0, 0)
                 return cur_x, cur_y
 
         if now < self._trackpad_yield_until:
             self._prev_norm_x = norm_x
             self._prev_norm_y = norm_y
             self._last_cursor_pos = (cur_x, cur_y)
+            self.last_step = (0, 0)
             return cur_x, cur_y
 
         delta_x = (norm_x - self._prev_norm_x) * (screen_w - 1) + self._rem_x
@@ -134,12 +157,14 @@ class CursorController:
 
         if step_x == 0 and step_y == 0:
             self._last_cursor_pos = (cur_x, cur_y)
+            self.last_step = (0, 0)
             return cur_x, cur_y
 
         px = max(2, min(screen_w - 3, cur_x + step_x))
         py = max(2, min(screen_h - 3, cur_y + step_y))
         pyautogui.moveTo(px, py)
         self._last_cursor_pos = (px, py)
+        self.last_step = (step_x, step_y)
         return px, py
 
     def perform_click(self, button: str) -> None:
