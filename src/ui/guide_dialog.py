@@ -27,6 +27,7 @@ class GuideDialog(QDialog):
 
     startup_preference_changed = pyqtSignal(bool)  # True = show on startup
     test_mode_changed = pyqtSignal(str)  # "wink" or "blink_timing"
+    camera_authorized = pyqtSignal()
 
     def __init__(
         self,
@@ -385,6 +386,7 @@ class GuideDialog(QDialog):
         if status.camera_granted is True:
             self._lbl_cam_status.setText("● Granted")
             self._lbl_cam_status.setStyleSheet(f"color: {p['green']}; font-weight: 500; background: transparent;")
+            self.camera_authorized.emit()
         elif status.camera_granted is False:
             self._lbl_cam_status.setText(f"● {status.camera_detail}")
             self._lbl_cam_status.setStyleSheet(f"color: {p['amber']}; background: transparent;")

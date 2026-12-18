@@ -32,6 +32,7 @@ class MainWindow(QMainWindow):
     """Minimalist GazeMouse dashboard."""
 
     _hotkey_signal = pyqtSignal()
+    _camera_perm_signal = pyqtSignal(bool)
 
     def __init__(self) -> None:
         super().__init__()
@@ -49,13 +50,16 @@ class MainWindow(QMainWindow):
         self._worker.error_occurred.connect(self._on_worker_error)
 
         self._hotkey_signal.connect(self._toggle_tracking)
+        self._camera_perm_signal.connect(self._on_camera_permission_result)
 
         self._build_ui()
         self._sync_ui_state()
         self._register_hotkey()
 
         self._worker.set_emit_preview(self._config.show_preview_on_startup)
-        self._worker.start()
+        self._platform.request_camera_permission(
+            lambda granted: self._camera_perm_signal.emit(granted)
+        )
 
         if self._config.show_guide_on_startup:
             QTimer.singleShot(250, self._open_guide)
@@ -189,7 +193,24 @@ class MainWindow(QMainWindow):
         self._lbl_mode.setText(mode_text)
         self._lbl_hotkey.setText(f"Hotkey: {self._config.pause_hotkey}")
 
+    def _on_camera_permission_result(self, granted: bool) -> None:
+        if granted and not self._worker.isRunning():
+            self._worker.start()
+
     def _toggle_tracking(self) -> None:
+        if not self._worker.isRunning():
+            perms = self._platform.check_permissions()
+            if perms.camera_granted is True:
+                self._worker.start()
+            else:
+                QMessageBox.information(
+                    self,
+                    "Camera Permission Needed",
+                    "Please enable Camera access for Terminal/GazeMouse in "
+                    "System Settings > Privacy & Security > Camera, then restart GazeMouse.",
+                )
+                self._platform.open_camera_settings()
+                return
         next_state = not self._worker.is_tracking_active()
         self._worker.set_tracking_active(next_state)
         self._sync_ui_state()
@@ -262,6 +283,7 @@ class MainWindow(QMainWindow):
         dlg = GuideDialog(self._config, self._platform, self)
         dlg.startup_preference_changed.connect(self._on_guide_startup_pref)
         dlg.test_mode_changed.connect(self._on_guide_test_mode)
+        dlg.camera_authorized.connect(lambda: self._on_camera_permission_result(True))
         self._worker.status_updated.connect(dlg.update_live_test)
         self._worker.click_triggered.connect(dlg.show_live_click)
         self._guide_dialog = dlg
